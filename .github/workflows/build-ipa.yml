@@ -65,6 +65,8 @@ jobs:
           PY
 
       - name: Build Rust backend for iOS
+        env:
+          DESCRIPTORS_BIN: ${{ github.workspace }}/anki-upstream/out/rslib/proto/descriptors.bin
         run: ./scripts/build-xcframework.sh
 
       - name: Generate protobuf Swift files
@@ -97,3 +99,4 @@ jobs:
           path: ios-anki-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
+
