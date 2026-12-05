@@ -74,9 +74,14 @@ extension NoteClient: DependencyKey {
                 return results
             },
             save: { note in
-                var protoNote = Anki_Notes_Note()
-                protoNote.id = note.id
-                protoNote.notetypeID = note.mid
+                // Keep GUID, timestamps and other backend-owned metadata intact.
+                var fetch = Anki_Notes_NoteId()
+                fetch.nid = note.id
+                var protoNote: Anki_Notes_Note = try backend.invoke(
+                    service: AnkiBackend.Service.notes,
+                    method: AnkiBackend.NotesMethod.getNote,
+                    request: fetch
+                )
                 protoNote.fields = note.flds
                     .split(separator: "\u{1f}", omittingEmptySubsequences: false)
                     .map(String.init)

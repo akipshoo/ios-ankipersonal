@@ -18,6 +18,7 @@ struct NoteEditorView: View {
     @State private var tags: String = ""
     @State private var isSaving = false
     @State private var showSavedConfirmation = false
+    @State private var saveError: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -65,6 +66,11 @@ struct NoteEditorView: View {
             }
         }
         .task { loadNote() }
+        .alert("Couldn't save note", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) {
+            Button("OK") { saveError = nil }
+        } message: { Text(saveError ?? "") }
     }
 
     private func fieldBinding(for index: Int) -> Binding<String> {
@@ -92,6 +98,9 @@ struct NoteEditorView: View {
         fieldValues = note.flds
             .split(separator: "\u{1f}", omittingEmptySubsequences: false)
             .map(String.init)
+        if fieldNames.isEmpty {
+            fieldNames = fieldValues.indices.map { "Field \($0 + 1)" }
+        }
         while fieldValues.count < fieldNames.count { fieldValues.append("") }
         tags = note.tags.trimmingCharacters(in: .whitespaces)
     }
@@ -114,7 +123,9 @@ struct NoteEditorView: View {
             try? await Task.sleep(for: .seconds(1.5))
             withAnimation { showSavedConfirmation = false }
             onSave()
-        } catch {}
+        } catch {
+            saveError = error.localizedDescription
+        }
         isSaving = false
     }
 }

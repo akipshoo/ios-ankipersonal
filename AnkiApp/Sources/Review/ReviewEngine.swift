@@ -54,7 +54,7 @@ actor ReviewEngine {
         case .flag:
             var req = Anki_Cards_SetFlagRequest()
             req.cardIds = [card.id]
-            req.flag = card.flags & 7 == 1 ? 0 : 1
+            req.flag = card.flags & 7 != 0 ? 0 : 1
             try backend.callVoid(service: AnkiBackend.Service.cards, method: 4, request: req)
         case .bury, .suspend:
             var req = Anki_Scheduler_BuryOrSuspendCardsRequest()
