@@ -30,9 +30,10 @@ struct DeckListView: View {
                     .padding(.vertical, 8)
 
                     if useFolders {
-                        DeckBrowser(nodes: tree)
+                        DeckBrowser(nodes: tree, showPinned: true)
                     } else {
                         List {
+                            PinnedDeckSection(nodes: tree)
                             ForEach(tree) { node in
                                 DeckTreeRow(node: node)
                             }
@@ -84,6 +85,7 @@ private struct DeckTreeRow: View {
     let node: DeckTreeNode
 
     var body: some View {
+        Group {
         if node.children.isEmpty {
             NavigationLink(value: deckInfo) { rowContent }
         } else {
@@ -95,6 +97,8 @@ private struct DeckTreeRow: View {
                 NavigationLink(value: deckInfo) { rowContent }
             }
         }
+        }
+        .modifier(DeckPin(id: node.id))
     }
 
     private var rowContent: some View {
@@ -117,6 +121,7 @@ private struct DeckFolder: Hashable {
 private struct DeckBrowser: View {
     let nodes: [DeckTreeNode]
     var parent: DeckTreeNode? = nil
+    var showPinned = false
     @State private var searchText = ""
 
     private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -132,6 +137,7 @@ private struct DeckBrowser: View {
 
     var body: some View {
         List {
+            if showPinned && query.isEmpty { PinnedDeckSection(nodes: nodes) }
             if let parent, query.isEmpty {
                 Section {
                     NavigationLink(value: deckInfo(parent)) {
@@ -146,11 +152,14 @@ private struct DeckBrowser: View {
             }
             Section {
                 ForEach(visibleNodes) { node in
+                    Group {
                     if node.children.isEmpty {
                         NavigationLink(value: deckInfo(node)) { row(node) }
                     } else {
                         NavigationLink(value: DeckFolder(id: node.id)) { row(node) }
                     }
+                    }
+                    .modifier(DeckPin(id: node.id))
                 }
             }
         }

@@ -4,6 +4,7 @@ import AnkiSync
 struct ContentView: View {
     @State private var showSync = false
     @State private var showAppearance = false
+    @State private var showProfiles = false
     @State private var refreshID = UUID()
 
     var body: some View {
@@ -13,6 +14,11 @@ struct ContentView: View {
                     DeckListView()
                         .id(refreshID)
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { showProfiles = true } label: {
+                                    Label("Profiles", systemImage: "person.crop.circle")
+                                }
+                            }
                             ToolbarItem(placement: .topBarLeading) {
                                 Button {
                                     showAppearance = true
@@ -50,6 +56,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showAppearance) {
             AppearanceSettingsView()
+        }
+        .sheet(isPresented: $showProfiles) {
+            ProfilesView { refreshID = UUID() }
         }
     }
 }

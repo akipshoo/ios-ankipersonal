@@ -3,13 +3,23 @@ import AnkiKit
 import AnkiClients
 import AnkiSync
 import Dependencies
+import AnkiBackend
+import AnkiProto
 
 struct SyncSheet: View {
     @Binding var isPresented: Bool
     @Dependency(\.syncClient) var syncClient
+    @Dependency(\.ankiBackend) var backend
 
     @State private var syncState: SyncState = .idle
     @State private var showLogin = false
+    @State private var mediaDetails: [String] = []
+    @State private var elapsedSeconds = 0
+    @State private var syncStartedAt = Date()
+    private var isSyncing: Bool {
+        if case .syncing = syncState { return true }
+        return false
+    }
 
     enum SyncState {
         case idle
@@ -27,7 +37,14 @@ struct SyncSheet: View {
                 case .idle:
                     ProgressView("Preparing sync...")
                 case .syncing(let message):
-                    ProgressView(message)
+                    VStack(spacing: 12) {
+                        ProgressView(message)
+                        ForEach(mediaDetails, id: \.self) { detail in
+                            Text(detail).font(.subheadline).monospacedDigit()
+                        }
+                        Text("\(elapsedSeconds / 60)m \(elapsedSeconds % 60)s elapsed")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 case .success(let summary):
                     successView(summary)
                 case .error(let message):
@@ -42,16 +59,39 @@ struct SyncSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { isPresented = false }
+                    Button("Done") { isPresented = false }.disabled(isSyncing)
                 }
             }
         }
+        .interactiveDismissDisabled(isSyncing)
         .sheet(isPresented: $showLogin) {
             LoginSheet(isPresented: $showLogin) {
                 Task { await startSync() }
             }
         }
         .task { await startSync() }
+        .task {
+            while !Task.isCancelled {
+                if case .syncing = syncState {
+                    elapsedSeconds = Int(Date().timeIntervalSince(syncStartedAt))
+                    do {
+                        let backend = backend
+                        let status: Anki_Sync_MediaSyncStatusResponse = try await Task.detached {
+                            try backend.invoke(service: AnkiBackend.Service.sync,
+                                method: AnkiBackend.SyncMethod.mediaSyncStatus)
+                        }.value
+                        if status.hasProgress {
+                            mediaDetails = [status.progress.checked, status.progress.added, status.progress.removed]
+                                .filter { !$0.isEmpty }
+                        }
+                    } catch {
+                        // This status call consumes backend errors, so surface them here.
+                        syncState = .error(error.localizedDescription)
+                    }
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     private func startSync() async {
@@ -61,11 +101,14 @@ struct SyncSheet: View {
         }
 
         syncState = .syncing("Syncing with AnkiWeb...")
+        syncStartedAt = .now
+        mediaDetails = []
 
         do {
             let summary = try await syncClient.sync()
             syncState = .syncing("Syncing media...")
             _ = try await syncClient.syncMedia()
+            if case .error = syncState { return }
             syncState = .success(summary)
         } catch let syncError as SyncError where syncError == .authFailed {
             showLogin = true
@@ -158,6 +201,7 @@ struct SyncSheet: View {
             try await syncClient.fullSync(direction)
             syncState = .syncing("Syncing media...")
             _ = try await syncClient.syncMedia()
+            if case .error = syncState { return }
             syncState = .success(SyncSummary())
         } catch {
             syncState = .error(error.localizedDescription)

@@ -4,6 +4,7 @@ import DependenciesMacros
 
 @DependencyClient
 public struct StatsClient: Sendable {
+    public var dashboard: @Sendable (_ days: Int, _ search: String) async throws -> StatsSnapshot
     public var heatmap: @Sendable (_ days: Int) throws -> [DayCount]
     public var forecast: @Sendable (_ days: Int) throws -> [DayCount]
     public var retentionRate: @Sendable (_ days: Int) throws -> Double

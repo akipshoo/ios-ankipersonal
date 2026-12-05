@@ -1,214 +1,149 @@
 import SwiftUI
 import AnkiKit
-import AnkiClients
 import AnkiBackend
 import AnkiProto
 import Dependencies
 import Foundation
-import SwiftProtobuf
 
 @Observable @MainActor
 final class ReviewSession {
     let deckId: Int64
-
-    @ObservationIgnored @Dependency(\.deckClient) var deckClient
     @ObservationIgnored @Dependency(\.ankiBackend) var backend
-
-    private(set) var frontHTML: String = ""
-    private(set) var backHTML: String = ""
-    private(set) var showAnswer: Bool = false
+    @ObservationIgnored private lazy var engine = ReviewEngine(backend: backend)
+    private(set) var frontHTML = ""
+    private(set) var backHTML = ""
+    private(set) var showAnswer = false
     private(set) var sessionStats: SessionStats = .init()
     private(set) var remainingCounts: DeckCounts = .zero
-    private(set) var isFinished: Bool = false
-    private(set) var canUndo: Bool = false
-    /// Next interval for each rating button (formatted string)
+    private(set) var isFinished = false
+    private(set) var isBusy = false
     private(set) var nextIntervals: [Rating: String] = [:]
+    var errorMessage: String?
     private var reviewStartTime: Date = .now
-
-    /// The raw QueuedCard objects from the Rust backend — preserves scheduling states.
-    private var cardQueue: [Anki_Scheduler_QueuedCards.QueuedCard] = []
     private var currentQueuedCard: Anki_Scheduler_QueuedCards.QueuedCard?
-    private var lastAnsweredRating: Rating?
-    private var lastAnsweredTimeMs: UInt32 = 0
+    private var undoStats: [SessionStats] = []
+    private var inputReadyAt = Date.distantPast
+    var canUndo: Bool { !undoStats.isEmpty && !isBusy }
+    var canAct: Bool { currentQueuedCard != nil && !isBusy && Date() >= inputReadyAt }
+    var currentNoteID: Int64? { currentQueuedCard?.card.noteID }
+    var isFlagged: Bool { (currentQueuedCard?.card.flags ?? 0) & 7 != 0 }
 
-    init(deckId: Int64) {
-        self.deckId = deckId
-    }
+    init(deckId: Int64) { self.deckId = deckId }
 
     func start() {
-        do {
-            // Set current deck
-            var deckReq = Anki_Decks_DeckId()
-            deckReq.did = deckId
-            try backend.callVoid(
-                service: AnkiBackend.Service.decks,
-                method: AnkiBackend.DecksMethod.setCurrentDeck,
-                request: deckReq
-            )
-
-            // Get queued cards (preserving scheduling states)
-            var req = Anki_Scheduler_GetQueuedCardsRequest()
-            req.fetchLimit = 200
-            let response: Anki_Scheduler_QueuedCards = try backend.invoke(
-                service: AnkiBackend.Service.scheduler,
-                method: AnkiBackend.SchedulerMethod.getQueuedCards,
-                request: req
-            )
-
-            cardQueue = response.cards
-            remainingCounts = DeckCounts(
-                newCount: Int(response.newCount),
-                learnCount: Int(response.learningCount),
-                reviewCount: Int(response.reviewCount)
-            )
-
-            print("[ReviewSession] Started with \(cardQueue.count) cards, counts: new=\(remainingCounts.newCount) learn=\(remainingCounts.learnCount) review=\(remainingCounts.reviewCount)")
-            advanceToNextCard()
-        } catch {
-            print("[ReviewSession] Start failed: \(error)")
-            isFinished = true
+        guard currentQueuedCard == nil && !isBusy && !isFinished else { return }
+        isBusy = true
+        Task {
+            do { apply(try await engine.load(deckId: deckId)) }
+            catch { errorMessage = error.localizedDescription }
+            isBusy = false
         }
     }
 
     func revealAnswer() {
+        guard canAct else { return }
         showAnswer = true
+        inputReadyAt = Date().addingTimeInterval(0.25)
     }
 
     func answer(rating: Rating) {
-        guard let queued = currentQueuedCard else { return }
-
-        let timeSpent = UInt32(Date.now.timeIntervalSince(reviewStartTime) * 1000)
-
-        do {
-            var answer = Anki_Scheduler_CardAnswer()
-            answer.cardID = queued.card.id
-
-            // Pass the scheduling states from the QueuedCard
-            answer.currentState = queued.states.current
-            switch rating {
-            case .again: answer.newState = queued.states.again
-            case .hard: answer.newState = queued.states.hard
-            case .good: answer.newState = queued.states.good
-            case .easy: answer.newState = queued.states.easy
+        guard canAct, showAnswer, let queued = currentQueuedCard else { return }
+        isBusy = true
+        let timeSpent = UInt32(min(Double(UInt32.max), max(0, Date().timeIntervalSince(reviewStartTime) * 1000)))
+        var answer = Anki_Scheduler_CardAnswer()
+        answer.cardID = queued.card.id
+        answer.currentState = queued.states.current
+        switch rating {
+        case .again: answer.newState = queued.states.again; answer.rating = .again
+        case .hard: answer.newState = queued.states.hard; answer.rating = .hard
+        case .good: answer.newState = queued.states.good; answer.rating = .good
+        case .easy: answer.newState = queued.states.easy; answer.rating = .easy
+        }
+        answer.answeredAtMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        answer.millisecondsTaken = timeSpent
+        let request = answer
+        Task {
+            do {
+                try await engine.answer(request)
+                rememberUndo()
+                sessionStats.reviewed += 1
+                if rating != .again { sessionStats.correct += 1 }
+                sessionStats.totalTimeMs += Int(timeSpent)
+                currentQueuedCard = nil
+                apply(try await engine.load())
+            } catch {
+                // Keep a failed answer visible, and never silently skip a card.
+                errorMessage = error.localizedDescription
             }
-            answer.rating = switch rating {
-            case .again: .again
-            case .hard: .hard
-            case .good: .good
-            case .easy: .easy
-            }
-            answer.answeredAtMillis = Int64(Date().timeIntervalSince1970 * 1000)
-            answer.millisecondsTaken = timeSpent
-
-            try backend.callVoid(
-                service: AnkiBackend.Service.scheduler,
-                method: AnkiBackend.SchedulerMethod.answerCard,
-                request: answer
-            )
-
-            lastAnsweredRating = rating
-            lastAnsweredTimeMs = timeSpent
-            canUndo = true
-            sessionStats.reviewed += 1
-            if rating != .again { sessionStats.correct += 1 }
-            sessionStats.totalTimeMs += Int(timeSpent)
-
-            // Re-fetch queue (scheduler state changed)
-            var req = Anki_Scheduler_GetQueuedCardsRequest()
-            req.fetchLimit = 200
-            let response: Anki_Scheduler_QueuedCards = try backend.invoke(
-                service: AnkiBackend.Service.scheduler,
-                method: AnkiBackend.SchedulerMethod.getQueuedCards,
-                request: req
-            )
-            cardQueue = response.cards
-            remainingCounts = DeckCounts(
-                newCount: Int(response.newCount),
-                learnCount: Int(response.learningCount),
-                reviewCount: Int(response.reviewCount)
-            )
-
-            advanceToNextCard()
-        } catch {
-            print("[ReviewSession] Answer failed: \(error)")
-            // Skip this card and move to next
-            if !cardQueue.isEmpty { cardQueue.removeFirst() }
-            advanceToNextCard()
+            isBusy = false
         }
     }
 
-    func undoLastAnswer() throws {
-        guard canUndo, let rating = lastAnsweredRating else { return }
-
-        let _: Anki_Collection_OpChangesAfterUndo = try backend.invoke(
-            service: AnkiBackend.Service.collection,
-            method: AnkiBackend.CollectionMethod.undo,
-            request: Anki_Generic_Empty()
-        )
-
-        sessionStats.reviewed = max(0, sessionStats.reviewed - 1)
-        if rating != .again { sessionStats.correct = max(0, sessionStats.correct - 1) }
-        sessionStats.totalTimeMs = max(0, sessionStats.totalTimeMs - Int(lastAnsweredTimeMs))
-        lastAnsweredRating = nil
-        lastAnsweredTimeMs = 0
-        canUndo = false
-
-        var req = Anki_Scheduler_GetQueuedCardsRequest()
-        req.fetchLimit = 200
-        let response: Anki_Scheduler_QueuedCards = try backend.invoke(
-            service: AnkiBackend.Service.scheduler,
-            method: AnkiBackend.SchedulerMethod.getQueuedCards,
-            request: req
-        )
-        cardQueue = response.cards
-        remainingCounts = DeckCounts(
-            newCount: Int(response.newCount),
-            learnCount: Int(response.learningCount),
-            reviewCount: Int(response.reviewCount)
-        )
-        isFinished = false
-        advanceToNextCard()
+    func undoLastAnswer() {
+        guard canUndo, let previous = undoStats.last else { return }
+        isBusy = true
+        Task {
+            do {
+                try await engine.undo()
+                undoStats.removeLast()
+                sessionStats = previous
+                currentQueuedCard = nil
+                apply(try await engine.load())
+            } catch { errorMessage = error.localizedDescription }
+            isBusy = false
+        }
     }
 
-    private func advanceToNextCard() {
-        guard let next = cardQueue.first else {
-            isFinished = true
-            currentQueuedCard = nil
-            return
+    func changeCard(_ action: ReviewCardAction) {
+        guard canAct, let card = currentQueuedCard?.card else { return }
+        let wasShowingAnswer = showAnswer
+        isBusy = true
+        Task {
+            do {
+                try await engine.change(action, card: card)
+                rememberUndo()
+                currentQueuedCard = nil
+                apply(try await engine.load())
+                if action == .flag { showAnswer = wasShowingAnswer }
+            } catch { errorMessage = error.localizedDescription }
+            isBusy = false
         }
+    }
 
-        currentQueuedCard = next
+    func reloadAfterEdit() {
+        undoStats = []
+        reload()
+    }
+
+    func reload() {
+        guard !isBusy else { return }
+        isBusy = true
+        Task {
+            do { apply(try await engine.load()) }
+            catch { errorMessage = error.localizedDescription }
+            isBusy = false
+        }
+    }
+
+    private func rememberUndo() {
+        undoStats.append(sessionStats)
+        if undoStats.count > 30 { undoStats.removeFirst() }
+    }
+
+    private func apply(_ frame: ReviewFrame) {
+        let response = frame.queue
+        remainingCounts = DeckCounts(newCount: Int(response.newCount),
+            learnCount: Int(response.learningCount), reviewCount: Int(response.reviewCount))
+        currentQueuedCard = response.cards.first
+        isFinished = currentQueuedCard == nil
         showAnswer = false
         reviewStartTime = .now
-
-        // Render the card using Rust backend
-        do {
-            var renderReq = Anki_CardRendering_RenderExistingCardRequest()
-            renderReq.cardID = next.card.id
-            renderReq.browser = false
-
-            let rendered: Anki_CardRendering_RenderCardResponse = try backend.invoke(
-                service: AnkiBackend.Service.cardRendering,
-                method: AnkiBackend.CardRenderingMethod.renderExistingCard,
-                request: renderReq
-            )
-
-            frontHTML = renderNodes(rendered.questionNodes)
-            backHTML = renderNodes(rendered.answerNodes)
-
-            if !rendered.css.isEmpty {
-                let cssTag = "<style>\(rendered.css)</style>"
-                frontHTML = cssTag + frontHTML
-                backHTML = cssTag + backHTML
-            }
-        } catch {
-            print("[ReviewSession] Render failed for card \(next.card.id): \(error)")
-            frontHTML = "<p>Error rendering card</p>"
-            backHTML = "<p>Error rendering card</p>"
-        }
-
-        // Extract next intervals from scheduling states
-        let states = next.states
+        inputReadyAt = Date().addingTimeInterval(0.25)
+        guard let queued = currentQueuedCard, let rendered = frame.rendered else { return }
+        let css = "<style>\(rendered.css)</style>"
+        frontHTML = css + renderNodes(rendered.questionNodes)
+        backHTML = css + renderNodes(rendered.answerNodes)
+        let states = queued.states
         nextIntervals = [
             .again: formatInterval(scheduledSecs(states.again)),
             .hard: formatInterval(scheduledSecs(states.hard)),

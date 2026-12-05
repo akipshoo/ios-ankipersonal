@@ -1,12 +1,17 @@
 import SwiftUI
 import AnkiKit
+import AnkiClients
+import Dependencies
 
 struct ReviewView: View {
     let deckId: Int64
     let onDismiss: () -> Void
 
     @State private var session: ReviewSession
-    @State private var undoError: String?
+    @State private var showActions = false
+    @State private var editingNote: NoteRecord?
+    @State private var pendingEditID: Int64?
+    @Dependency(\.noteClient) private var noteClient
 
     init(deckId: Int64, onDismiss: @escaping () -> Void) {
         self.deckId = deckId
@@ -41,30 +46,70 @@ struct ReviewView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if !session.isFinished {
                         Button("Done") { onDismiss() }
+                            .disabled(session.isBusy)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if session.canUndo {
                         Button {
-                            do {
-                                try session.undoLastAnswer()
-                            } catch {
-                                undoError = error.localizedDescription
-                            }
+                            session.undoLastAnswer()
                         } label: {
                             Label("Undo", systemImage: "arrow.uturn.backward")
                         }
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if !session.isFinished {
+                        Button { showActions = true } label: {
+                            Label("Card actions", systemImage: "circle.grid.cross")
+                        }
+                        .disabled(session.isBusy)
+                    }
+                }
             }
         }
-        .alert("Couldn't undo", isPresented: Binding(
-            get: { undoError != nil },
-            set: { if !$0 { undoError = nil } }
+        .alert("Review couldn't continue", isPresented: Binding(
+            get: { session.errorMessage != nil },
+            set: { if !$0 { session.errorMessage = nil } }
         )) {
-            Button("OK") { undoError = nil }
+            Button("Retry") { session.errorMessage = nil; session.reload() }
+            Button("Close", role: .cancel) { session.errorMessage = nil }
         } message: {
-            Text(undoError ?? "Please try again.")
+            Text(session.errorMessage ?? "Please try again.")
+        }
+        .sheet(isPresented: $showActions, onDismiss: {
+            guard let id = pendingEditID else { return }
+            pendingEditID = nil
+            do { editingNote = try noteClient.fetch(id) }
+            catch { session.errorMessage = error.localizedDescription }
+        }) {
+            QuickActionWheel(canUndo: session.canUndo, flagged: session.isFlagged) { action in
+                showActions = false
+                switch action {
+                case "undo": session.undoLastAnswer()
+                case "flag": session.changeCard(.flag)
+                case "bury": session.changeCard(.bury)
+                case "suspend": session.changeCard(.suspend)
+                case "edit":
+                    pendingEditID = session.currentNoteID
+                default: break
+                }
+            }
+            .presentationDetents([.height(360)])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $editingNote) { note in
+            NavigationStack {
+                NoteEditorView(note: note) {
+                    editingNote = nil
+                    session.reloadAfterEdit()
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { editingNote = nil }
+                    }
+                }
+            }
         }
         .task {
             session.start()
@@ -89,13 +134,18 @@ struct ReviewView: View {
     @ViewBuilder
     private var cardView: some View {
         VStack(spacing: 0) {
-            if session.showAnswer {
-                CardWebView(html: session.backHTML)
-            } else {
-                CardWebView(html: session.frontHTML)
+            CardWebView(html: session.showAnswer ? session.backHTML : session.frontHTML) { gesture in
+                guard !showActions && editingNote == nil else { return }
+                switch gesture {
+                case "reveal": if !session.showAnswer { session.revealAnswer() }
+                case "good": session.answer(rating: .good)
+                case "again": session.answer(rating: .again)
+                default: break
+                }
             }
-
-            Spacer()
+            .overlay(alignment: .topTrailing) {
+                if session.isBusy { ProgressView().padding(12) }
+            }
 
             if session.showAnswer {
                 answerButtons
@@ -110,6 +160,7 @@ struct ReviewView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding()
+                .disabled(session.isBusy)
             }
         }
     }
@@ -139,6 +190,7 @@ struct ReviewView: View {
         }
         .buttonStyle(.bordered)
         .tint(color)
+        .disabled(session.isBusy)
     }
 
     private func ratingLabel(_ rating: Rating) -> String {

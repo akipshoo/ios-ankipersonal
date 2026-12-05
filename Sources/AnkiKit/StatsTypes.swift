@@ -52,3 +52,16 @@ public struct HourCount: Sendable, Equatable {
         self.count = count
     }
 }
+
+public struct StatsSnapshot: Sendable {
+    public var today = TodayStats()
+    public var cardStates = CardStateBreakdown()
+    public var activity: [DayCount] = []
+    public var forecast: [DayCount] = []
+    public var hours: [HourCount] = []
+    public var retention: Double? = nil
+    public var reviewed = 0
+    public var timeSpentMs = 0
+    public var activeDays = 0
+    public init() {}
+}

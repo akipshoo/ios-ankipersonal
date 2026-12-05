@@ -36,10 +36,18 @@ struct AppearanceSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("clozeColorLight") private var lightHex = ClozeColor.lightDefault
     @AppStorage("clozeColorDark") private var darkHex = ClozeColor.darkDefault
+    @AppStorage("reviewGestures") private var reviewGestures = true
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Toggle("Review gestures", isOn: $reviewGestures)
+                } header: {
+                    Text("Review")
+                } footer: {
+                    Text("Tap to reveal. After revealing: swipe right for Good, left for Again. Hard and Easy stay available as buttons.")
+                }
                 Section("Light mode") {
                     ColorPicker("Cloze text", selection: colorBinding($lightHex), supportsOpacity: false)
                     preview(color: ClozeColor.color(lightHex), dark: false)

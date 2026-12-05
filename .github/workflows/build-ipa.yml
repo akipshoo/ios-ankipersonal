@@ -19,6 +19,12 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Check app syntax and profile isolation
+        run: |
+          find AnkiApp/Sources -name '*.swift' -print0 | xargs -0 xcrun swiftc -frontend -parse
+          xcrun swiftc -swift-version 6 Sources/AnkiSync/ProfileStore.swift scripts/profile-check/main.swift -o "$RUNNER_TEMP/profile-check"
+          "$RUNNER_TEMP/profile-check"
+
       - name: Install build tools
         run: brew install protobuf swift-protobuf xcodegen
 

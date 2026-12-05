@@ -3,8 +3,8 @@ import Security
 
 public enum KeychainHelper: Sendable {
     private static let service = "com.ankiapp.sync"
-    private static let hostKeyAccount = "ankiweb-host-key"
-    private static let usernameAccount = "ankiweb-username"
+    private static var hostKeyAccount: String { ProfileStore.credentialAccount("ankiweb-host-key") }
+    private static var usernameAccount: String { ProfileStore.credentialAccount("ankiweb-username") }
 
     // MARK: - Host Key
 

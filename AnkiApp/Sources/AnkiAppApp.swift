@@ -2,6 +2,7 @@ import SwiftUI
 import AnkiBackend
 import Dependencies
 import Foundation
+import AnkiSync
 
 @main
 struct AnkiAppApp: App {
@@ -9,10 +10,7 @@ struct AnkiAppApp: App {
         try! prepareDependencies {
             let backend = try AnkiBackend(preferredLangs: ["en"])
 
-            let appSupport = FileManager.default.urls(
-                for: .applicationSupportDirectory, in: .userDomainMask
-            ).first!
-            let ankiDir = appSupport.appendingPathComponent("AnkiCollection", isDirectory: true)
+            let ankiDir = ProfileStore.directory(for: ProfileStore.active)
             try FileManager.default.createDirectory(at: ankiDir, withIntermediateDirectories: true)
 
             let collectionPath = ankiDir.appendingPathComponent("collection.anki2").path
