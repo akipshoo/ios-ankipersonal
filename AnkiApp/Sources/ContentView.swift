@@ -3,6 +3,7 @@ import AnkiSync
 
 struct ContentView: View {
     @State private var showSync = false
+    @State private var showAppearance = false
     @State private var refreshID = UUID()
 
     var body: some View {
@@ -12,6 +13,13 @@ struct ContentView: View {
                     DeckListView()
                         .id(refreshID)
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    showAppearance = true
+                                } label: {
+                                    Label("Appearance", systemImage: "paintpalette")
+                                }
+                            }
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button {
                                     showSync = true
@@ -39,6 +47,9 @@ struct ContentView: View {
             refreshID = UUID()
         } content: {
             SyncSheet(isPresented: $showSync)
+        }
+        .sheet(isPresented: $showAppearance) {
+            AppearanceSettingsView()
         }
     }
 }

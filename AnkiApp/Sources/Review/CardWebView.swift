@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct CardWebView: UIViewRepresentable {
     let html: String
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("clozeColorLight") private var lightHex = ClozeColor.lightDefault
+    @AppStorage("clozeColorDark") private var darkHex = ClozeColor.darkDefault
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -19,6 +22,9 @@ struct CardWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        let clozeHex = colorScheme == .dark
+            ? ClozeColor.validated(darkHex, fallback: ClozeColor.darkDefault)
+            : ClozeColor.validated(lightHex, fallback: ClozeColor.lightDefault)
         let styledHTML = """
         <!DOCTYPE html>
         <html>
@@ -52,7 +58,9 @@ struct CardWebView: UIViewRepresentable {
             }
         </style>
         </head>
-        <body><div class="anki-card-content">\(html)</div></body>
+        <body><div class="anki-card-content">\(html)</div>
+        <style>.cloze { color: #\(clozeHex) !important; }</style>
+        </body>
         </html>
         """
         webView.loadHTMLString(styledHTML, baseURL: URL(string: "anki-media://localhost/"))
