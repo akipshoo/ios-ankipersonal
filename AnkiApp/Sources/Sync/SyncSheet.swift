@@ -65,7 +65,7 @@ struct SyncSheet: View {
         do {
             let summary = try await syncClient.sync()
             syncState = .syncing("Syncing media...")
-            _ = try? await syncClient.syncMedia()
+            _ = try await syncClient.syncMedia()
             syncState = .success(summary)
         } catch let syncError as SyncError where syncError == .authFailed {
             showLogin = true
@@ -156,6 +156,8 @@ struct SyncSheet: View {
         )
         do {
             try await syncClient.fullSync(direction)
+            syncState = .syncing("Syncing media...")
+            _ = try await syncClient.syncMedia()
             syncState = .success(SyncSummary())
         } catch {
             syncState = .error(error.localizedDescription)

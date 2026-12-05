@@ -138,6 +138,17 @@ extension SyncClient: DependencyKey {
                         method: AnkiBackend.SyncMethod.syncMedia,
                         request: auth
                     )
+                    // SyncMedia starts a background task; it does not wait for downloads.
+                    // Polling also surfaces errors from that task instead of hiding them.
+                    while true {
+                        try Task.checkCancellation()
+                        let status: Anki_Sync_MediaSyncStatusResponse = try backend.invoke(
+                            service: AnkiBackend.Service.sync,
+                            method: AnkiBackend.SyncMethod.mediaSyncStatus
+                        )
+                        if !status.active { break }
+                        try await Task.sleep(for: .milliseconds(500))
+                    }
                 } catch let error as BackendError {
                     if error.isSyncAuthError { throw SyncError.authFailed }
                     throw SyncError(message: error.message)

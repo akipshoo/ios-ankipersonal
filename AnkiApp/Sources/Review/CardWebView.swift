@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 struct CardWebView: UIViewRepresentable {
     let html: String
@@ -7,6 +8,7 @@ struct CardWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.setURLSchemeHandler(CardMediaHandler(), forURLScheme: "anki-media")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
@@ -53,6 +55,42 @@ struct CardWebView: UIViewRepresentable {
         <body><div class="anki-card-content">\(html)</div></body>
         </html>
         """
-        webView.loadHTMLString(styledHTML, baseURL: nil)
+        webView.loadHTMLString(styledHTML, baseURL: URL(string: "anki-media://localhost/"))
+    }
+}
+
+/// Resolves the relative filenames in Anki templates against the synced media folder.
+private final class CardMediaHandler: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        do {
+            guard let url = urlSchemeTask.request.url,
+                  url.scheme == "anki-media", url.host == "localhost" else {
+                throw URLError(.badURL)
+            }
+            let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("AnkiCollection/media", isDirectory: true)
+                .resolvingSymlinksInPath()
+            // URL.path decodes percent-escaped spaces, Unicode and punctuation once.
+            let file = root.appendingPathComponent(url.path)
+                .standardizedFileURL.resolvingSymlinksInPath()
+            guard file.path.hasPrefix(root.path + "/") else {
+                throw URLError(.noPermissionsToReadFile)
+            }
+            let data = try Data(contentsOf: file)
+            let mimeType = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType
+                ?? "application/octet-stream"
+            urlSchemeTask.didReceive(URLResponse(
+                url: url, mimeType: mimeType, expectedContentLength: data.count,
+                textEncodingName: nil
+            ))
+            urlSchemeTask.didReceive(data)
+            urlSchemeTask.didFinish()
+        } catch {
+            urlSchemeTask.didFailWithError(error)
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        // Files are delivered synchronously, so there is no pending task to cancel.
     }
 }
