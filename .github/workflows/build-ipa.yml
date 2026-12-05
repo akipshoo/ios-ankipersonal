@@ -27,6 +27,43 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
+      - name: Prepare sysinfo for iOS
+        env:
+          SYSINFO_PATCH: ${{ runner.temp }}/sysinfo-0.33.1
+        run: |
+          mkdir -p "$SYSINFO_PATCH"
+          curl --fail --location https://crates.io/api/v1/crates/sysinfo/0.33.1/download --output "$RUNNER_TEMP/sysinfo.crate"
+          tar -xzf "$RUNNER_TEMP/sysinfo.crate" -C "$RUNNER_TEMP"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          sysinfo_toml = Path(os.environ["SYSINFO_PATCH"]) / "Cargo.toml"
+          cargo = sysinfo_toml.read_text()
+          old = '''default = [
+              "component",
+              "disk",
+              "network",
+              "system",
+              "user",
+              "multithread",
+          ]'''
+          new = '''default = [
+              "component",
+              "disk",
+              "system",
+              "user",
+              "multithread",
+          ]'''
+          if old not in cargo:
+              raise SystemExit("Expected sysinfo 0.33.1 default feature list was not found")
+          sysinfo_toml.write_text(cargo.replace(old, new, 1))
+
+          bridge_manifest = Path("anki-bridge-rs/Cargo.toml")
+          with bridge_manifest.open("a") as manifest:
+              manifest.write(f'\n[patch.crates-io]\nsysinfo = {{ path = "{sysinfo_toml.parent}" }}\n')
+          PY
+
       - name: Build Rust backend for iOS
         run: ./scripts/build-xcframework.sh
 
