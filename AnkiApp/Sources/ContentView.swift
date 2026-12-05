@@ -12,7 +12,6 @@ struct ContentView: View {
             Tab("Decks", systemImage: "rectangle.stack") {
                 NavigationStack {
                     DeckListView()
-                        .id(refreshID)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button { showProfiles = true } label: {
@@ -39,16 +38,17 @@ struct ContentView: View {
             Tab(role: .search) {
                 NavigationStack {
                     BrowseView()
-                        .id(refreshID)
                 }
             }
             Tab("Stats", systemImage: "chart.bar") {
                 NavigationStack {
                     StatsDashboardView()
-                        .id(refreshID)
                 }
             }
         }
+        // Recreate navigation stacks as well as their roots after a profile switch,
+        // so an old deck destination cannot remain open against a new collection.
+        .id(refreshID)
         .sheet(isPresented: $showSync) {
             refreshID = UUID()
         } content: {
