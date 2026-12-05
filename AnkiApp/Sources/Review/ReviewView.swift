@@ -11,6 +11,11 @@ struct ReviewView: View {
     @State private var showActions = false
     @State private var editingNote: NoteRecord?
     @State private var pendingEditID: Int64?
+    @State private var readyCardHTML: String?
+    private var displayedHTML: String { session.showAnswer ? session.backHTML : session.frontHTML }
+    private var presentationReady: Bool {
+        !displayedHTML.contains("image-occlusion-container") || readyCardHTML == displayedHTML
+    }
     @Dependency(\.noteClient) private var noteClient
 
     init(deckId: Int64, onDismiss: @escaping () -> Void) {
@@ -134,21 +139,27 @@ struct ReviewView: View {
     @ViewBuilder
     private var cardView: some View {
         VStack(spacing: 0) {
-            CardWebView(html: session.showAnswer ? session.backHTML : session.frontHTML) { gesture in
-                guard !showActions && editingNote == nil else { return }
+            CardWebView(html: displayedHTML, onGesture: { gesture in
+                guard !showActions && editingNote == nil && presentationReady else { return }
+                if !session.showAnswer {
+                    session.revealAnswer()
+                    return
+                }
                 switch gesture {
-                case "reveal": if !session.showAnswer { session.revealAnswer() }
                 case "good": session.answer(rating: .good)
                 case "again": session.answer(rating: .again)
                 default: break
                 }
-            }
+            }, onOcclusionReady: { html in readyCardHTML = html })
             .overlay(alignment: .topTrailing) {
                 if session.isBusy { ProgressView().padding(12) }
+                else if !presentationReady {
+                    ProgressView("Preparing masks…").font(.caption).padding(12)
+                }
             }
 
             if session.showAnswer {
-                answerButtons
+                answerButtons.disabled(!presentationReady)
             } else {
                 Button {
                     session.revealAnswer()
@@ -160,7 +171,7 @@ struct ReviewView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding()
-                .disabled(session.isBusy)
+                .disabled(session.isBusy || !presentationReady)
             }
         }
     }

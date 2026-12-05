@@ -6,6 +6,7 @@ import AnkiSync
 struct CardWebView: UIViewRepresentable {
     let html: String
     var onGesture: (String) -> Void = { _ in }
+    var onOcclusionReady: (String) -> Void = { _ in }
     @AppStorage("reviewGestures") private var gesturesEnabled = true
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("clozeColorLight") private var lightHex = ClozeColor.lightDefault
@@ -17,6 +18,13 @@ struct CardWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.setURLSchemeHandler(CardMediaHandler(), forURLScheme: "anki-media")
+        config.userContentController.add(context.coordinator, name: "imageOcclusionState")
+        if let url = Bundle.main.url(forResource: "image-occlusion", withExtension: "js"),
+           let script = try? String(contentsOf: url, encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true
+            ))
+        }
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
@@ -29,12 +37,6 @@ struct CardWebView: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         webView.addGestureRecognizer(tap)
-        for direction: UISwipeGestureRecognizer.Direction in [.left, .right] {
-            let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipe(_:)))
-            swipe.direction = direction
-            swipe.delegate = context.coordinator
-            webView.addGestureRecognizer(swipe)
-        }
         return webView
     }
 
@@ -43,6 +45,7 @@ struct CardWebView: UIViewRepresentable {
             ? ClozeColor.validated(darkHex, fallback: ClozeColor.darkDefault)
             : ClozeColor.validated(lightHex, fallback: ClozeColor.lightDefault)
         context.coordinator.onGesture = onGesture
+        context.coordinator.onOcclusionReady = onOcclusionReady
         context.coordinator.gesturesEnabled = gesturesEnabled
         context.coordinator.html = html
         context.coordinator.clozeHex = clozeHex
@@ -52,6 +55,8 @@ struct CardWebView: UIViewRepresentable {
             return
         }
         context.coordinator.started = true
+        let occlusionCSS = Bundle.main.url(forResource: "image-occlusion", withExtension: "css")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         let styledHTML = """
         <!DOCTYPE html>
         <html>
@@ -79,6 +84,9 @@ struct CardWebView: UIViewRepresentable {
             }
             hr { border: none; border-top: 1px solid rgba(255,255,255,0.2); margin: 16px 0; }
             img { max-width: 100%; height: auto; border-radius: 8px; }
+            \(occlusionCSS)
+            /* Never expose an unmasked image while the renderer is loading or failed. */
+            #image-occlusion-container:not(.io-ready) { visibility: hidden; }
             @media (prefers-color-scheme: light) {
                 body { color: #1a1a1a; }
                 hr { border-top-color: rgba(0,0,0,0.2); }
@@ -93,7 +101,7 @@ struct CardWebView: UIViewRepresentable {
         webView.loadHTMLString(styledHTML, baseURL: URL(string: "anki-media://localhost/"))
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, UIGestureRecognizerDelegate, WKScriptMessageHandler {
         weak var webView: WKWebView?
         var html = ""
         var clozeHex = ""
@@ -101,6 +109,8 @@ struct CardWebView: UIViewRepresentable {
         var ready = false
         var gesturesEnabled = true
         var onGesture: (String) -> Void = { _ in }
+        var onOcclusionReady: (String) -> Void = { _ in }
+        private var renderToken = 0
         private var displayedHTML: String?
         private var displayedColor: String?
 
@@ -112,7 +122,10 @@ struct CardWebView: UIViewRepresentable {
             guard ready, let webView,
                   displayedHTML != html || displayedColor != clozeHex else { return }
             let changed = displayedHTML != html
-            let data = try? JSONSerialization.data(withJSONObject: ["html": html, "color": clozeHex, "changed": changed])
+            if changed { renderToken += 1 }
+            let data = try? JSONSerialization.data(withJSONObject: [
+                "html": html, "color": clozeHex, "changed": changed, "token": String(renderToken)
+            ])
             guard let data, let json = String(data: data, encoding: .utf8) else { return }
             displayedHTML = html
             displayedColor = clozeHex
@@ -121,7 +134,10 @@ struct CardWebView: UIViewRepresentable {
                     const content = \(json);
                     if (content.changed) {
                         const root = document.querySelector('.anki-card-content');
+                        window.anki?.imageOcclusion?.reset();
+                        root.dataset.renderToken = content.token;
                         root.innerHTML = content.html;
+                        window.anki?.imageOcclusion?.prepare();
                         root.querySelectorAll('script').forEach(old => {
                             const script = document.createElement('script');
                             for (const attr of old.attributes) script.setAttribute(attr.name, attr.value);
@@ -135,13 +151,21 @@ struct CardWebView: UIViewRepresentable {
                 })()
                 """, completionHandler: nil)
         }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let state = message.body as? [String: Any],
+                  state["token"] as? String == String(renderToken),
+                  state["state"] as? String == "ready" else { return }
+            onOcclusionReady(html)
+        }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             true
         }
-        @objc func tap(_ recognizer: UITapGestureRecognizer) { handle(recognizer, action: "reveal") }
-        @objc func swipe(_ recognizer: UISwipeGestureRecognizer) {
-            handle(recognizer, action: recognizer.direction == .right ? "good" : "again")
+        @objc func tap(_ recognizer: UITapGestureRecognizer) {
+            guard let webView, webView.bounds.width > 0 else { return }
+            let fraction = recognizer.location(in: webView).x / webView.bounds.width
+            let action = fraction <= 0.2 ? "again" : (fraction >= 0.8 ? "good" : "reveal")
+            handle(recognizer, action: action)
         }
         private func handle(_ recognizer: UIGestureRecognizer, action: String) {
             guard gesturesEnabled, let webView else { return }

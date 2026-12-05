@@ -46,7 +46,7 @@ struct AppearanceSettingsView: View {
                 } header: {
                     Text("Review")
                 } footer: {
-                    Text("Tap to reveal. After revealing: swipe right for Good, left for Again. Hard and Easy stay available as buttons.")
+                    Text("Tap anywhere to reveal. After revealing: tap the outer left edge (20%) for Again, or the outer right edge (20%) for Good. Middle taps do nothing. Hard and Easy stay available as buttons.")
                 }
                 Section("Light mode") {
                     ColorPicker("Cloze text", selection: colorBinding($lightHex), supportsOpacity: false)

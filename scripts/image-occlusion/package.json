@@ -1,0 +1,14 @@
+{
+  "name": "ios-anki-image-occlusion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.3",
+    "fabric": "5.3.0",
+    "playwright-core": "1.58.2"
+  }
+}

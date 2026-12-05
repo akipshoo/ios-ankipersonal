@@ -1,0 +1,35 @@
+name: Check image occlusion
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/image-occlusion/**'
+      - 'AnkiApp/Resources/**'
+      - 'anki-upstream'
+      - '.github/workflows/check-occlusion.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  renderer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts/image-occlusion
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: scripts/image-occlusion/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Check committed renderer matches pinned source
+        run: git diff --exit-code -- ../../AnkiApp/Resources
+      - run: npx playwright-core install --with-deps webkit
+      - run: npm test
+        env:
+          IO_BROWSER: webkit
