@@ -70,7 +70,26 @@ jobs:
               manifest.write(f'\n[patch.crates-io]\nsysinfo = {{ path = "{sysinfo_toml.parent}" }}\n')
           PY
 
+      - name: Identify build toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version > "$RUNNER_TEMP/toolchain.txt"
+          rustc --version >> "$RUNNER_TEMP/toolchain.txt"
+          git rev-parse HEAD:anki-upstream >> "$RUNNER_TEMP/toolchain.txt"
+          echo "key=$(shasum -a 256 "$RUNNER_TEMP/toolchain.txt" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore backend and Xcode build cache
+        id: build-cache
+        uses: actions/cache/restore@v5
+        with:
+          key: app-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift', 'scripts/build-xcframework.sh', '.github/workflows/build-ipa.yml', 'anki-bridge-rs/src/**', 'anki-bridge-rs/include/**', 'anki-bridge-rs/Cargo.toml') }}
+          path: |
+            AnkiRust.xcframework
+            ~/Library/Developer/Xcode/DerivedData
+
       - name: Build Rust backend for iOS
+        id: rust
+        if: steps.build-cache.outputs.cache-hit != 'true'
         env:
           DESCRIPTORS_BIN: ${{ github.workspace }}/anki-upstream/out/rslib/proto/descriptors.bin
         run: ./scripts/build-xcframework.sh
@@ -92,6 +111,15 @@ jobs:
             -archivePath "$RUNNER_TEMP/AnkiApp.xcarchive" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Save build cache even if app compilation needs a fix
+        if: always() && steps.build-cache.outputs.cache-hit != 'true' && steps.rust.outcome == 'success'
+        uses: actions/cache/save@v5
+        with:
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+          path: |
+            AnkiRust.xcframework
+            ~/Library/Developer/Xcode/DerivedData
 
       - name: Package unsigned IPA
         run: |

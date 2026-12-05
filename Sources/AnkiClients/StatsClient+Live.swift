@@ -15,7 +15,7 @@ extension StatsClient: DependencyKey {
 
         return Self(
             dashboard: { days, search in
-                try await Task.detached {
+                try await Task.detached { [backend] in
                     let graphs = try fetchGraphs(backend: backend, days: days, search: search)
                     return statsSnapshot(graphs, days: days)
                 }.value

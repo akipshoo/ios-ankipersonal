@@ -137,7 +137,7 @@ struct CardWebView: UIViewRepresentable {
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            gestureRecognizer is UITapGestureRecognizer
+            true
         }
         @objc func tap(_ recognizer: UITapGestureRecognizer) { handle(recognizer, action: "reveal") }
         @objc func swipe(_ recognizer: UISwipeGestureRecognizer) {
@@ -145,13 +145,14 @@ struct CardWebView: UIViewRepresentable {
         }
         private func handle(_ recognizer: UIGestureRecognizer, action: String) {
             guard gesturesEnabled, let webView else { return }
+            let originalHTML = html
             let point = recognizer.location(in: webView)
             // Let links, form controls, audio controls and editable fields handle their own taps.
             webView.evaluateJavaScript("""
                 Boolean(document.elementFromPoint(\(point.x), \(point.y))?.closest(
                     'a,button,input,textarea,select,audio,video,[contenteditable],.no-review-gesture'))
                 """) { [weak self] result, _ in
-                    guard let self, (result as? Bool) == false else { return }
+                    guard let self, self.html == originalHTML, (result as? Bool) == false else { return }
                     self.onGesture(action)
                 }
         }
