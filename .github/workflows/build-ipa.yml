@@ -79,6 +79,7 @@ jobs:
       - name: Archive unsigned app
         run: |
           xcodebuild archive \
+          -skipMacroValidation \
             -project AnkiApp/AnkiApp.xcodeproj \
             -scheme AnkiApp \
             -destination 'generic/platform=iOS' \
