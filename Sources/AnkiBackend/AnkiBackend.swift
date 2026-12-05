@@ -183,6 +183,8 @@ extension AnkiBackend {
         public static let open: UInt32 = 0
         public static let close: UInt32 = 1
         public static let latestProgress: UInt32 = 4
+        public static let getUndoStatus: UInt32 = 7
+        public static let undo: UInt32 = 8
     }
 
     public enum SyncMethod {

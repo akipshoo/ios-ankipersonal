@@ -6,6 +6,7 @@ struct ReviewView: View {
     let onDismiss: () -> Void
 
     @State private var session: ReviewSession
+    @State private var undoError: String?
 
     init(deckId: Int64, onDismiss: @escaping () -> Void) {
         self.deckId = deckId
@@ -16,12 +17,15 @@ struct ReviewView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    DeckCountsView(counts: session.remainingCounts)
+                HStack(spacing: 7) {
+                    countChip("New", count: session.remainingCounts.newCount, color: .blue)
+                    countChip("Learn", count: session.remainingCounts.learnCount, color: .orange)
+                    countChip("Review", count: session.remainingCounts.reviewCount, color: .green)
                     Spacer()
-                    Text("\(session.sessionStats.reviewed) reviewed")
+                    Text("\(session.sessionStats.reviewed) done")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 8)
@@ -35,13 +39,51 @@ struct ReviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { onDismiss() }
+                    if !session.isFinished {
+                        Button("Done") { onDismiss() }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if session.canUndo {
+                        Button {
+                            do {
+                                try session.undoLastAnswer()
+                            } catch {
+                                undoError = error.localizedDescription
+                            }
+                        } label: {
+                            Label("Undo", systemImage: "arrow.uturn.backward")
+                        }
+                    }
                 }
             }
+        }
+        .alert("Couldn't undo", isPresented: Binding(
+            get: { undoError != nil },
+            set: { if !$0 { undoError = nil } }
+        )) {
+            Button("OK") { undoError = nil }
+        } message: {
+            Text(undoError ?? "Please try again.")
         }
         .task {
             session.start()
         }
+    }
+
+    private func countChip(_ title: String, count: Int, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .fontWeight(.semibold)
+                .foregroundStyle(color)
+                .monospacedDigit()
+        }
+        .font(.caption)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(color.opacity(0.1), in: Capsule())
     }
 
     @ViewBuilder

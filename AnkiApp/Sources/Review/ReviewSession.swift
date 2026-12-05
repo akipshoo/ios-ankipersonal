@@ -20,6 +20,7 @@ final class ReviewSession {
     private(set) var sessionStats: SessionStats = .init()
     private(set) var remainingCounts: DeckCounts = .zero
     private(set) var isFinished: Bool = false
+    private(set) var canUndo: Bool = false
     /// Next interval for each rating button (formatted string)
     private(set) var nextIntervals: [Rating: String] = [:]
     private var reviewStartTime: Date = .now
@@ -27,6 +28,8 @@ final class ReviewSession {
     /// The raw QueuedCard objects from the Rust backend — preserves scheduling states.
     private var cardQueue: [Anki_Scheduler_QueuedCards.QueuedCard] = []
     private var currentQueuedCard: Anki_Scheduler_QueuedCards.QueuedCard?
+    private var lastAnsweredRating: Rating?
+    private var lastAnsweredTimeMs: UInt32 = 0
 
     init(deckId: Int64) {
         self.deckId = deckId
@@ -103,6 +106,9 @@ final class ReviewSession {
                 request: answer
             )
 
+            lastAnsweredRating = rating
+            lastAnsweredTimeMs = timeSpent
+            canUndo = true
             sessionStats.reviewed += 1
             if rating != .again { sessionStats.correct += 1 }
             sessionStats.totalTimeMs += Int(timeSpent)
@@ -129,6 +135,39 @@ final class ReviewSession {
             if !cardQueue.isEmpty { cardQueue.removeFirst() }
             advanceToNextCard()
         }
+    }
+
+    func undoLastAnswer() throws {
+        guard canUndo, let rating = lastAnsweredRating else { return }
+
+        let _: Anki_Collection_OpChangesAfterUndo = try backend.invoke(
+            service: AnkiBackend.Service.collection,
+            method: AnkiBackend.CollectionMethod.undo,
+            request: Anki_Generic_Empty()
+        )
+
+        sessionStats.reviewed = max(0, sessionStats.reviewed - 1)
+        if rating != .again { sessionStats.correct = max(0, sessionStats.correct - 1) }
+        sessionStats.totalTimeMs = max(0, sessionStats.totalTimeMs - Int(lastAnsweredTimeMs))
+        lastAnsweredRating = nil
+        lastAnsweredTimeMs = 0
+        canUndo = false
+
+        var req = Anki_Scheduler_GetQueuedCardsRequest()
+        req.fetchLimit = 200
+        let response: Anki_Scheduler_QueuedCards = try backend.invoke(
+            service: AnkiBackend.Service.scheduler,
+            method: AnkiBackend.SchedulerMethod.getQueuedCards,
+            request: req
+        )
+        cardQueue = response.cards
+        remainingCounts = DeckCounts(
+            newCount: Int(response.newCount),
+            learnCount: Int(response.learningCount),
+            reviewCount: Int(response.reviewCount)
+        )
+        isFinished = false
+        advanceToNextCard()
     }
 
     private func advanceToNextCard() {

@@ -28,7 +28,7 @@ struct CardWebView: UIViewRepresentable {
                 font-size: 18px;
                 line-height: 1.5;
                 color: #f5f5f5;
-                background: transparent;
+                background: transparent !important;
                 padding: 16px;
                 margin: 0;
                 text-align: center;
@@ -37,7 +37,11 @@ struct CardWebView: UIViewRepresentable {
                 justify-content: center;
                 min-height: 80vh;
             }
-            .card { max-width: 600px; width: 100%; }
+            .anki-card-content {
+                max-width: 600px;
+                width: 100%;
+                background: transparent !important;
+            }
             hr { border: none; border-top: 1px solid rgba(255,255,255,0.2); margin: 16px 0; }
             img { max-width: 100%; height: auto; border-radius: 8px; }
             @media (prefers-color-scheme: light) {
@@ -46,7 +50,7 @@ struct CardWebView: UIViewRepresentable {
             }
         </style>
         </head>
-        <body><div class="card">\(html)</div></body>
+        <body><div class="anki-card-content">\(html)</div></body>
         </html>
         """
         webView.loadHTMLString(styledHTML, baseURL: nil)
